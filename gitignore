@@ -1,0 +1,36 @@
+# Arduino IDE build output
+build/
+*.bin
+*.elf
+*.map
+
+# Arduino IDE temp files
+*.bak
+*~
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Linux
+*~
+
+# Node (if using npm for dashboard tooling later)
+node_modules/
+npm-debug.log
+
+# Secrets — never commit these
+secrets.h
+config_private.h
+wifi_credentials.h

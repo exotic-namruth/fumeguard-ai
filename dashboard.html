@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FumeGuard AI — Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.0.5/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg:      #090b10;
+    --surface: #141720;
+    --border:  #2a2f3e;
+    --accent:  #c8f135;
+    --red:     #ff4d4d;
+    --orange:  #ff8c00;
+    --green:   #39d96a;
+    --blue:    #4fa3e0;
+    --text:    #f0f4f8;
+    --muted:   #8b949e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { 
+    background: radial-gradient(circle at 50% -20%, #1a2235 0%, var(--bg) 70%); 
+    background-attachment: fixed;
+    color: var(--text); font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; min-height: 100vh; 
+  }
+
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 28px; border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .logo { font-size: 1.4rem; font-weight: 800; letter-spacing: 0.05em; background: linear-gradient(90deg, #fff, var(--accent)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .logo span { color: var(--accent); }
+  .header-right { display: flex; align-items: center; gap: 18px; }
+  .conn-status { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); transition: background 0.3s; flex-shrink: 0; }
+  .dot.connected  { background: var(--green);  box-shadow: 0 0 6px var(--green); }
+  .dot.warning    { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
+
+  .config-bar {
+    background: #1a1f2e; border-bottom: 1px solid var(--border);
+    padding: 10px 28px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  }
+  .config-bar label { font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
+  .config-bar input {
+    background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    padding: 5px 10px; border-radius: 6px; font-size: 0.82rem; width: 200px;
+  }
+  .config-bar button {
+    background: var(--accent); color: #000; border: none; padding: 5px 16px;
+    border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.82rem;
+    transition: opacity 0.2s;
+  }
+  .config-bar button:hover { opacity: 0.85; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 360px;
+    gap: 16px; padding: 20px 28px;
+  }
+
+  .card {
+    background: rgba(20, 23, 32, 0.65); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    border-radius: 16px; padding: 22px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+  }
+  .card-title {
+    font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em;
+    color: var(--muted); margin-bottom: 14px;
+  }
+
+  /* Alert banner */
+  .alert-banner {
+    grid-column: 1 / -1;
+    border-radius: 10px; padding: 14px 20px;
+    display: flex; align-items: center; gap: 14px;
+    font-size: 1rem; font-weight: 600; transition: all 0.4s;
+    background: #1e2430; border: 1px solid var(--border); color: var(--muted);
+  }
+  .alert-banner.warning { background: rgba(255,140,0,0.12); border-color: var(--orange); color: var(--orange); }
+  .alert-banner.danger  { background: rgba(255,77,77,0.12);  border-color: var(--red);    color: var(--red); animation: pulse 1.2s infinite; }
+  .alert-banner.safe    { background: rgba(57,217,106,0.08); border-color: var(--green);  color: var(--green); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.55} }
+
+  /* Sensor values */
+  .sensor-row { display: flex; gap: 12px; margin-bottom: 8px; }
+  .sensor-box {
+    flex: 1; background: var(--bg); border-radius: 8px;
+    padding: 12px 14px; border: 1px solid var(--border);
+  }
+  .sensor-label { font-size: 0.7rem; color: var(--muted); margin-bottom: 4px; }
+  .sensor-value { font-size: 1.6rem; font-weight: 700; transition: color 0.3s; }
+  .sensor-unit  { font-size: 0.72rem; color: var(--muted); }
+  .sensor-value.normal  { color: var(--green); }
+  .sensor-value.warning { color: var(--orange); }
+  .sensor-value.danger  { color: var(--red); }
+
+  /* Pills */
+  .pill-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .pill {
+    padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+    display: flex; align-items: center; gap: 5px; transition: all 0.3s;
+  }
+  .pill.active-green  { border-color: var(--green);  color: var(--green);  background: rgba(57,217,106,0.08); }
+  .pill.active-red    { border-color: var(--red);    color: var(--red);    background: rgba(255,77,77,0.08); }
+  .pill.active-orange { border-color: var(--orange); color: var(--orange); background: rgba(255,140,0,0.08); }
+  .pill.active-blue   { border-color: var(--blue);   color: var(--blue);   background: rgba(79,163,224,0.08); }
+
+  /* Chart */
+  .chart-wrap { position: relative; height: 200px; }
+
+  /* Camera card */
+  .camera-card { grid-row: 1 / 4; }
+  .cam-container {
+    background: #000; border-radius: 8px; overflow: hidden;
+    aspect-ratio: 4/3; position: relative;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #camStream { width: 100%; height: 100%; object-fit: cover; display: none; }
+  .cam-placeholder {
+    position: absolute; text-align: center; color: var(--muted);
+    font-size: 0.85rem; padding: 20px; line-height: 1.6;
+  }
+  .cam-overlay {
+    position: absolute; top: 8px; right: 8px;
+    background: rgba(0,0,0,0.7); border-radius: 6px;
+    padding: 4px 10px; font-size: 0.7rem; color: var(--accent);
+    display: flex; align-items: center; gap: 5px;
+  }
+  .rec-dot {
+    width: 6px; height: 6px; background: var(--red); border-radius: 50%;
+    animation: pulse 1s infinite;
+  }
+  .motion-badge {
+    position: absolute; bottom: 8px; left: 8px;
+    background: rgba(255,77,77,0.9); border-radius: 6px;
+    padding: 5px 12px; font-size: 0.78rem; font-weight: 700;
+    color: #fff; display: none; align-items: center; gap: 6px;
+    animation: pulse 0.8s infinite;
+  }
+  .motion-badge.visible { display: flex; }
+  .cam-status-row {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px;
+    font-size: 0.78rem; color: var(--muted);
+  }
+  #camIpText { font-family: monospace; color: var(--accent); font-size: 0.75rem; }
+
+  /* Fan control */
+  .fan-control { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .fan-icon { font-size: 2.4rem; }
+  .fan-icon.spinning { animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .fan-btn {
+    flex: 1; padding: 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); cursor: pointer; font-size: 0.82rem;
+    font-weight: 600; transition: all 0.2s;
+  }
+  .fan-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .fan-btn.active-on  { border-color: var(--green); color: var(--green); background: rgba(57,217,106,0.08); }
+  .fan-btn.active-off { border-color: var(--red);   color: var(--red);   background: rgba(255,77,77,0.08); }
+
+  /* Node map */
+  .room-map {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px; margin-top: 10px; position: relative; height: 130px;
+  }
+  .room-label { font-size: 0.65rem; color: var(--muted); text-align: center; margin-bottom: 8px; }
+  .node-dot {
+    position: absolute; width: 32px; height: 32px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.65rem; font-weight: 700; transition: all 0.4s;
+    border: 2px solid var(--border); background: var(--surface); color: var(--muted);
+  }
+  .node-dot.active-green  { border-color: var(--green);  background: rgba(57,217,106,0.2);  color: var(--green); }
+  .node-dot.active-red    { border-color: var(--red);    background: rgba(255,77,77,0.2);    color: var(--red); }
+  .node-dot.active-blue   { border-color: var(--blue);   background: rgba(79,163,224,0.2);   color: var(--blue); }
+  #nodeA { left: 16px;  top: 40px; }
+  #nodeC { left: 50%;   top: 40px; transform: translateX(-50%); }
+  #nodeCam { right: 16px; top: 40px; }
+
+  /* Event log */
+  .event-log {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; margin-top: 10px; height: 100px; overflow-y: auto;
+    font-family: monospace; font-size: 0.72rem; color: var(--muted);
+  }
+  .event-log .ev-gas    { color: var(--red); }
+  .event-log .ev-motion { color: var(--orange); }
+  .event-log .ev-fan    { color: var(--green); }
+  .event-log .ev-info   { color: var(--muted); }
+
+  .last-update { font-size: 0.7rem; color: var(--muted); margin-top: 8px; }
+
+  /* Snapshots */
+  .snapshot-gallery { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+  .snap-item { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+  .snap-item img { width: 100%; display: block; }
+  .snap-label { position: absolute; bottom: 8px; left: 8px; background: rgba(255,77,77,0.9); color: #fff; padding: 3px 8px; font-size: 0.65rem; border-radius: 4px; font-weight: 700; }
+  .snap-time { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,0.7); color: #fff; padding: 3px 8px; font-size: 0.65rem; border-radius: 4px; }
+
+  @media (max-width: 960px) {
+    .grid { grid-template-columns: 1fr; }
+    .camera-card { grid-row: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Fume<span>Guard</span> AI
+    <span style="font-size:0.68rem;color:var(--muted);font-weight:400;margin-left:8px">NIRVANA · ProtoForge 2026</span>
+  </div>
+  <div class="header-right">
+    <div class="conn-status">
+      <div class="dot" id="camDot"></div>
+      <span id="camLabel">Camera offline</span>
+    </div>
+    <div class="conn-status">
+      <div class="dot" id="mqttDot"></div>
+      <span id="mqttLabel">Not connected</span>
+    </div>
+  </div>
+</header>
+
+<div class="config-bar">
+  <label>Mosquitto WebSocket</label>
+  <input id="brokerInput" value="ws://10.160.204.242:9001" placeholder="ws://LAPTOP_IP:9001">
+  <button onclick="connectMQTT()">Connect</button>
+  <span style="color:var(--border)">|</span>
+  <label style="color:var(--accent)">📷 Camera stream auto-loads from MQTT</label>
+  <span style="font-size:0.75rem;color:var(--muted)">Dynamic IP: Stream automatically loaded — just connect MQTT above</span>
+</div>
+
+<div class="grid">
+
+  <!-- Alert banner -->
+  <div class="alert-banner" id="alertBanner">
+    <span id="alertIcon">🟢</span>
+    <span id="alertText">Waiting for sensor data...</span>
+  </div>
+
+  <!-- Sensor card -->
+  <div class="card">
+    <div class="card-title">Gas Sensors — Node A (Lab Entrance)</div>
+
+    <div class="sensor-row">
+      <div class="sensor-box">
+        <div class="sensor-label">MQ-135 (Air Quality)</div>
+        <div class="sensor-value normal" id="mq135Val">—</div>
+        <div class="sensor-unit">raw ADC &nbsp;|&nbsp; <span id="mq135ppm">—</span> ppm</div>
+      </div>
+      <div class="sensor-box">
+        <div class="sensor-label">MQ-2 (Flammable Gas)</div>
+        <div class="sensor-value normal" id="mq2Val">—</div>
+        <div class="sensor-unit">raw ADC &nbsp;|&nbsp; <span id="mq2ppm">—</span> ppm</div>
+      </div>
+    </div>
+
+    <div class="pill-row">
+      <span class="pill" id="pillGas">⬤ Gas</span>
+      <span class="pill" id="pillMotion">👤 Motion</span>
+      <span class="pill" id="pillFan">💨 Fan</span>
+      <span class="pill" id="pillUptime">⏱ —</span>
+    </div>
+
+    <div class="last-update" id="lastUpdate">No data yet</div>
+  </div>
+
+  <!-- Chart card -->
+  <div class="card">
+    <div class="card-title">Gas Level History (last 60 readings)</div>
+    <div class="chart-wrap">
+      <canvas id="gasChart"></canvas>
+    </div>
+  </div>
+
+  <!-- Camera card (spans all rows on right) -->
+  <div class="card camera-card">
+    <div class="card-title">Live Camera Feed — ESP32-CAM</div>
+
+    <div class="cam-container" id="camContainer">
+      <img id="camStream" alt="Camera stream" crossorigin="anonymous" style="width:100%; height:100%; object-fit:cover; display:none; transition: transform 0.3s ease;">
+      <div class="cam-placeholder" id="camPlaceholder">
+        📷 Connect to MQTT to auto-load camera stream<br>
+        <small>Camera connects via dynamic IP automatically</small>
+      </div>
+      <div class="cam-overlay">
+        <button id="btnRotateCam" onclick="rotateCamera()" style="background:transparent;border:none;color:white;cursor:pointer;margin-right:8px;font-size:1rem;" title="Rotate Camera">↻</button>
+        <div class="rec-dot" id="recDot" style="display:none"></div>
+        <span id="camOverlayText">OFFLINE</span>
+      </div>
+      <div class="motion-badge" id="motionBadge">👤 PERSON DETECTED</div>
+    </div>
+
+    <div class="cam-status-row">
+      <div class="dot" id="camDot2"></div>
+      <span>Camera:</span>
+      <span id="camIpText">—</span>
+      <span id="camStatusText" style="margin-left:auto;font-size:0.7rem"></span>
+    </div>
+
+    <!-- Fan Control -->
+    <div class="card-title" style="margin-top:18px">Fan Control (Node C)</div>
+    <div class="fan-control">
+      <div class="fan-icon" id="fanIcon">🌀</div>
+      <button class="fan-btn" id="btnFanOn"  onclick="sendFanCmd('FAN_ON')">▶ Force ON</button>
+      <button class="fan-btn" id="btnFanOff" onclick="sendFanCmd('FAN_OFF')">■ Force OFF</button>
+    </div>
+
+    <!-- Node Map -->
+    <div class="card-title" style="margin-top:18px">System Topology</div>
+    <div class="room-map">
+      <div class="room-label">Lab Floor Plan</div>
+      <div class="node-dot" id="nodeA">A</div>
+      <div class="node-dot" id="nodeC">C</div>
+      <div class="node-dot" id="nodeCam">📷</div>
+      <svg style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none">
+        <!-- A to C line -->
+        <line id="lineAC" x1="10%" y1="50%" x2="48%" y2="50%"
+              stroke="#252a36" stroke-width="1.5" stroke-dasharray="4,4"/>
+        <!-- C to MQTT cloud -->
+        <line id="lineCMqtt" x1="52%" y1="50%" x2="90%" y2="50%"
+              stroke="#252a36" stroke-width="1.5" stroke-dasharray="4,4"/>
+      </svg>
+    </div>
+
+    <!-- AI Forecast -->
+    <div class="card-title" style="margin-top:18px; color: var(--accent);">🤖 AI Predictive Forecast</div>
+    <div class="room-map" id="aiForecastBox" style="height: auto; padding: 18px; background: rgba(200,241,53,0.05); border-color: var(--accent); transition: all 0.4s;">
+      <div style="font-size: 0.8rem; font-weight: 600; color: var(--text);" id="aiForecastText">Analyzing atmospheric trajectory...</div>
+      <div style="font-size: 0.7rem; color: var(--muted); margin-top: 6px;" id="aiForecastSub">Collecting baseline data...</div>
+    </div>
+
+    <!-- Event log -->
+    <div class="card-title" style="margin-top:18px">Event Log</div>
+    <div class="event-log" id="eventLog" style="margin-bottom:18px">
+      <div class="ev-info">System starting...</div>
+    </div>
+
+    <!-- Incident Snapshots -->
+    <div class="card-title" style="margin-top:18px">Incident Snapshots</div>
+    <div class="snapshot-gallery" id="snapshotGallery">
+      <div class="snapshot-placeholder" id="snapPlaceholder" style="font-size:0.75rem; color:var(--muted); text-align:center; padding:10px;">No incidents recorded.</div>
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────
+let client = null;
+let cameraStreamLoaded = false;
+let lastAlert = '';
+let aiProactiveTriggered = false;
+
+const MQ135_WARN = 600, MQ135_DANGER = 800;
+const MQ2_WARN   = 600, MQ2_DANGER   = 800;
+
+// ── Chart ──────────────────────────────────────────────────────
+const MAX_PTS = 60;
+const chartData = { mq135: [], mq2: [], labels: [] };
+const ctx = document.getElementById('gasChart').getContext('2d');
+
+let gradient135 = ctx.createLinearGradient(0, 0, 0, 200);
+gradient135.addColorStop(0, 'rgba(200,241,53,0.3)');
+gradient135.addColorStop(1, 'rgba(200,241,53,0)');
+
+let gradient2 = ctx.createLinearGradient(0, 0, 0, 200);
+gradient2.addColorStop(0, 'rgba(255,140,0,0.3)');
+gradient2.addColorStop(1, 'rgba(255,140,0,0)');
+
+const gasChart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: chartData.labels,
+    datasets: [
+      { label: 'MQ-135', data: chartData.mq135, borderColor: '#c8f135',
+        backgroundColor: gradient135, tension: 0.4, pointRadius: 0, borderWidth: 2, fill: true },
+      { label: 'MQ-2',   data: chartData.mq2,   borderColor: '#ff8c00',
+        backgroundColor: gradient2,  tension: 0.4, pointRadius: 0, borderWidth: 2, fill: true }
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { labels: { color: '#6b7280', font: { size: 11 } } } },
+    scales: {
+      x: { ticks: { color: '#6b7280', maxTicksLimit: 5, font: { size: 10 } }, grid: { color: '#1e2430' } },
+      y: { ticks: { color: '#6b7280', font: { size: 10 } }, grid: { color: '#1e2430' }, min: 0 }
+    },
+    animation: { duration: 150 }
+  }
+});
+
+function pushChart(mq135, mq2) {
+  const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  chartData.labels.push(t); chartData.mq135.push(mq135); chartData.mq2.push(mq2);
+  if (chartData.labels.length > MAX_PTS) {
+    chartData.labels.shift(); chartData.mq135.shift(); chartData.mq2.shift();
+  }
+  const maxVal = Math.max(...chartData.mq135, ...chartData.mq2, 500);
+  gasChart.options.scales.y.max = Math.ceil(maxVal * 1.2 / 100) * 100;
+  gasChart.update();
+  
+  runAIForecast();
+}
+
+// ── AI Predictive Forecasting ──────────────────────────────────
+function runAIForecast() {
+  const K = 10;
+  if (chartData.mq135.length < K) {
+    el('aiForecastText').textContent = 'Analyzing atmospheric trajectory...';
+    el('aiForecastSub').textContent = `Collecting baseline data (${chartData.mq135.length}/${K})...`;
+    return;
+  }
+  const recent = chartData.mq135.slice(-K);
+  let sumY = 0, sumXY = 0;
+  for(let i=0; i<K; i++) {
+    sumY += recent[i];
+    sumXY += i * recent[i];
+  }
+  const slope = (K * sumXY - 45 * sumY) / 825; // units per second
+  const current = recent[K-1];
+  const predicted = current + (slope * 30); // Project 30s into future
+  
+  const box = el('aiForecastBox');
+  const text = el('aiForecastText');
+  const sub = el('aiForecastSub');
+
+  if (current >= MQ135_DANGER) {
+    aiProactiveTriggered = false;
+    box.style.borderColor = 'var(--red)'; box.style.background = 'rgba(255,77,77,0.08)';
+    text.textContent = 'Critical gas levels detected!'; text.style.color = 'var(--red)';
+    sub.textContent = `Current: ${current} | Immediate evacuation protocols active.`;
+  } else if (slope > 3.0 && predicted >= MQ135_DANGER) {
+    if (!aiProactiveTriggered) {
+      logEvent('🤖 AI FORECAST: Toxic levels predicted in 30s. Activating ventilation proactively.', 'ev-gas');
+      takeSnapshot('AI FORECAST');
+      aiProactiveTriggered = true;
+    }
+    sendFanCmd('FAN_ON'); // Force fan on proactively
+    box.style.borderColor = 'var(--orange)'; box.style.background = 'rgba(255,140,0,0.08)';
+    text.textContent = '⚠️ PROACTIVE AI ALERT: Toxic levels imminent.'; text.style.color = 'var(--orange)';
+    sub.textContent = `Current: ${current} | Predicted in 30s: ${Math.round(predicted)} (Danger: ${MQ135_DANGER})`;
+  } else if (slope < -2.0) {
+    aiProactiveTriggered = false;
+    box.style.borderColor = 'var(--green)'; box.style.background = 'rgba(57,217,106,0.08)';
+    text.textContent = 'Air quality is rapidly improving.'; text.style.color = 'var(--green)';
+    sub.textContent = `Clearance rate: ${Math.abs(slope.toFixed(1))} units/sec`;
+  } else {
+    aiProactiveTriggered = false;
+    box.style.borderColor = 'var(--border)'; box.style.background = 'var(--bg)';
+    text.textContent = 'Atmospheric levels stable.'; text.style.color = 'var(--muted)';
+    sub.textContent = `Forecast: Safe. Slope: ${slope.toFixed(1)} units/sec`;
+  }
+}
+
+// ── Camera stream auto-loader ──────────────────────────────────
+// Called when MQTT gives us the camera IP from fumeguard/camera topic.
+// Camera is static IP so stream URL is always predictable.
+function loadCameraStream(ip) {
+  if (!ip || ip === '—') return;
+  const streamUrl = `http://${ip}/stream`;
+  const img = el('camStream');
+
+  if (img.src === streamUrl) return; // already loaded
+
+  img.onload = () => {
+    el('camPlaceholder').style.display = 'none';
+    img.style.display = 'block';
+    cameraStreamLoaded = true;
+    el('recDot').style.display = 'block';
+    el('camOverlayText').textContent = 'LIVE';
+    el('camDot').className = 'dot connected';
+    el('camDot2').className = 'dot connected';
+    el('camLabel').textContent = 'Camera live';
+    logEvent(`📷 Camera stream connected at ${ip}`, 'ev-info');
+  };
+  img.onerror = () => {
+    el('camPlaceholder').innerHTML = `❌ Cannot reach stream at ${streamUrl}<br><small>Check ESP32-CAM is on WiFi</small>`;
+    el('camPlaceholder').style.display = 'block';
+    img.style.display = 'none';
+    el('camOverlayText').textContent = 'OFFLINE';
+    el('camDot').className = 'dot warning';
+    el('camDot2').className = 'dot warning';
+  };
+  img.src = streamUrl;
+  el('camIpText').textContent = ip + ' (/stream)';
+}
+
+// ── Update UI from sensor data ────────────────────────────────
+function updateUI(data) {
+  const cls135 = levelClass(data.mq135, MQ135_WARN, MQ135_DANGER);
+  const cls2   = levelClass(data.mq2,   MQ2_WARN,   MQ2_DANGER);
+
+  el('mq135Val').textContent = data.mq135;
+  el('mq2Val').textContent   = data.mq2;
+  el('mq135ppm').textContent = parseFloat(data.mq135_ppm).toFixed(1);
+  el('mq2ppm').textContent   = parseFloat(data.mq2_ppm).toFixed(1);
+  el('mq135Val').className = 'sensor-value ' + cls135;
+  el('mq2Val').className   = 'sensor-value ' + cls2;
+
+  // Auto-load camera stream if IP comes from MQTT
+  if (data.cameraIP && data.cameraIP !== '—' && !cameraStreamLoaded) {
+    loadCameraStream(data.cameraIP);
+  }
+
+  // Camera online indicator
+  if (data.cameraOnline !== undefined) {
+    el('camDot').className  = data.cameraOnline ? 'dot connected' : 'dot';
+    el('camDot2').className = data.cameraOnline ? 'dot connected' : 'dot';
+    el('camLabel').textContent = data.cameraOnline ? 'Camera live' : 'Camera offline';
+    el('camStatusText').textContent = data.cameraOnline ? '● Online' : '○ Offline';
+    el('camStatusText').style.color = data.cameraOnline ? 'var(--green)' : 'var(--muted)';
+  }
+
+  setPill('pillGas',    data.gasAlert ? '🔴 GAS ALERT' : '🟢 Air Normal',
+          data.gasAlert ? 'active-red' : 'active-green');
+  setPill('pillMotion', data.motion   ? '👤 Person Present' : '👻 No Motion',
+          data.motion ? 'active-orange' : '');
+  setPill('pillFan',    data.fan === 'ON' ? '💨 Fan ON' : '💨 Fan Off',
+          data.fan === 'ON' ? 'active-green' : '');
+  setPill('pillUptime', '⏱ ' + formatUptime(data.uptime), '');
+
+  // Alert banner
+  const banner = el('alertBanner');
+  let newAlert = '';
+  if (data.gasAlert && data.motion) {
+    banner.className = 'alert-banner danger';
+    el('alertText').textContent = '🚨 GAS + HUMAN DETECTED — Evacuation window: 30s before fan activates';
+    el('alertIcon').textContent = '🚨';
+    newAlert = 'GAS+HUMAN';
+  } else if (data.gasAlert) {
+    banner.className = 'alert-banner warning';
+    el('alertText').textContent = '⚠ GAS DETECTED — Lab appears empty, activating fan';
+    el('alertIcon').textContent = '⚠️';
+    newAlert = 'GAS';
+  } else {
+    banner.className = 'alert-banner safe';
+    el('alertText').textContent = '✓ Air quality normal — All clear';
+    el('alertIcon').textContent = '🟢';
+    newAlert = 'CLEAR';
+  }
+  if (newAlert !== lastAlert) {
+    logEvent(`Alert state: ${newAlert}`, newAlert.includes('GAS') ? 'ev-gas' : 'ev-info');
+    if (newAlert.includes('GAS')) {
+      takeSnapshot(newAlert);
+    }
+    lastAlert = newAlert;
+  }
+
+  // Motion badge on camera
+  el('motionBadge').className = 'motion-badge' + (data.motion ? ' visible' : '');
+
+  // Fan icon + buttons
+  const fanOn = data.fan === 'ON';
+  el('fanIcon').className = 'fan-icon' + (fanOn ? ' spinning' : '');
+  el('btnFanOn').className  = 'fan-btn' + (fanOn  ? ' active-on'  : '');
+  el('btnFanOff').className = 'fan-btn' + (!fanOn ? ' active-off' : '');
+
+  // Node dots
+  el('nodeA').className   = 'node-dot active-green';
+  el('nodeC').className   = 'node-dot ' + (fanOn ? 'active-red' : 'active-green');
+  el('nodeCam').className = 'node-dot ' + (data.cameraOnline ? 'active-blue' : '');
+
+  pushChart(data.mq135, data.mq2);
+  el('lastUpdate').textContent = 'Last update: ' + new Date().toLocaleTimeString();
+}
+
+// ── MQTT ──────────────────────────────────────────────────────
+function connectMQTT() {
+  const url = el('brokerInput').value.trim();
+  if (!url) return;
+  if (client && client.connected) client.end();
+
+  el('mqttLabel').textContent = 'Connecting...';
+  client = mqtt.connect(url, {
+    clientId: 'fg_dash_' + Math.random().toString(16).slice(2),
+    reconnectPeriod: 3000
+  });
+
+  client.on('connect', () => {
+    el('mqttDot').className = 'dot connected';
+    el('mqttLabel').textContent = 'MQTT connected';
+    client.subscribe('fumeguard/#');
+    logEvent('MQTT connected to ' + url, 'ev-info');
+
+    // Save broker URL
+    try { localStorage.setItem('fgBroker', url); } catch(e) {}
+  });
+
+  client.on('message', (topic, payload) => {
+    const msg = payload.toString();
+    try {
+      if (topic === 'fumeguard/sensors') {
+        updateUI(JSON.parse(msg));
+      }
+      if (topic === 'fumeguard/alert') {
+        logEvent('Alert: ' + msg, msg.includes('GAS') || msg.includes('EVACUATE') ? 'ev-gas' : 'ev-fan');
+      }
+      if (topic === 'fumeguard/fan') {
+        logEvent('Fan: ' + msg, 'ev-fan');
+      }
+    } catch(e) { console.warn('Parse error:', e); }
+  });
+
+  client.on('error', err => {
+    el('mqttDot').className = 'dot';
+    el('mqttLabel').textContent = 'Error: ' + err.message;
+    logEvent('MQTT error: ' + err.message, 'ev-gas');
+  });
+
+  client.on('close', () => {
+    el('mqttDot').className = 'dot';
+    el('mqttLabel').textContent = 'Disconnected — retrying...';
+  });
+}
+
+function sendFanCmd(cmd) {
+  if (client && client.connected) {
+    client.publish('fumeguard/commands', cmd);
+    logEvent('Manual: ' + cmd, 'ev-fan');
+  } else {
+    alert('Not connected to MQTT broker. Click Connect first.');
+  }
+}
+
+// ── Event log ──────────────────────────────────────────────────
+function logEvent(msg, cls) {
+  const log = el('eventLog');
+  const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const div = document.createElement('div');
+  div.className = cls || 'ev-info';
+  div.textContent = `[${t}] ${msg}`;
+  log.insertBefore(div, log.firstChild);
+  // Keep max 50 entries
+  while (log.children.length > 50) log.removeChild(log.lastChild);
+}
+
+// ── Helpers ───────────────────────────────────────────────────
+function el(id) { return document.getElementById(id); }
+function setPill(id, text, cls) {
+  const p = el(id);
+  p.textContent = text;
+  p.className = 'pill' + (cls ? ' ' + cls : '');
+}
+function levelClass(val, warn, danger) {
+  if (val >= danger) return 'danger';
+  if (val >= warn)   return 'warning';
+  return 'normal';
+}
+function formatUptime(s) {
+  if (!s) return '—';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${sec}s`;
+  return sec + 's';
+}
+
+let camRotation = 0;
+function rotateCamera() {
+  camRotation = (camRotation + 90) % 360;
+  const img = el('camStream');
+  const scale = (camRotation % 180 !== 0) ? ' scale(1.334)' : ' scale(1)';
+  img.style.transform = `rotate(${camRotation}deg)${scale}`;
+}
+
+function takeSnapshot(label) {
+  const img = el('camStream');
+  if (!img || img.style.display === 'none') return; // no stream
+
+  const canvas = document.createElement('canvas');
+  const isSideways = (camRotation % 180 !== 0);
+  const natW = img.naturalWidth || 640;
+  const natH = img.naturalHeight || 480;
+  
+  canvas.width = isSideways ? natH : natW;
+  canvas.height = isSideways ? natW : natH;
+  
+  const ctx = canvas.getContext('2d');
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(camRotation * Math.PI / 180);
+  ctx.drawImage(img, -natW / 2, -natH / 2, natW, natH);
+  
+  try {
+    const dataURL = canvas.toDataURL('image/jpeg', 0.85);
+    const gal = el('snapshotGallery');
+    const placeholder = el('snapPlaceholder');
+    if (placeholder) placeholder.style.display = 'none';
+    
+    const wrap = document.createElement('div');
+    wrap.className = 'snap-item';
+    const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    wrap.innerHTML = `
+      <img src="${dataURL}">
+      <div class="snap-label">🚨 ${label}</div>
+      <div class="snap-time">${t}</div>
+    `;
+    gal.insertBefore(wrap, gal.firstChild);
+    if (gal.children.length > 5) gal.removeChild(gal.lastChild); // keep max 5
+  } catch (e) {
+    console.warn("Failed to capture snapshot (CORS issue):", e);
+  }
+}
+
+// ── Auto-connect on load ───────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  try {
+    const stored = localStorage.getItem('fgBroker');
+    if (stored) el('brokerInput').value = stored;
+  } catch(e) {}
+  // Auto-try connecting
+  setTimeout(connectMQTT, 500);
+});
+</script>
+</body>
+</html>
