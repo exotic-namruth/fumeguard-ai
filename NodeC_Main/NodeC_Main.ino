@@ -89,6 +89,7 @@ const char* MQTT_CLIENT = "fumeguard_nodeC";
 #define EVACUATE_WAIT_MS   30000   // wait 30s if person present before fan
 #define AUTO_CLEAR_MS      15000   // fan stays on 15s after gas clears
 #define HEARTBEAT_MS        5000
+#define MQTT_RETRY_MS       5000   // gap between broker connection attempts
 #define CAMERA_TIMEOUT_MS  10000   // if no camera message for 10s, assume offline
 
 SensorPacket latest;
@@ -265,22 +266,26 @@ void onMqttMessage(char *topic, byte *payload, unsigned int len) {
   }
 }
 
+// Makes at most one attempt per call. Fan logic runs in the same loop, so a
+// missing broker must not hold it up with a retry loop.
 void reconnectMQTT() {
-  if (WiFi.status() != WL_CONNECTED) return;
-  int tries = 0;
-  while (!mqtt.connected() && tries < 5) {
-    Serial.print("[MQTT] Connecting...");
-    if (mqtt.connect(MQTT_CLIENT)) {
-      Serial.println(" connected!");
-      mqtt.subscribe(TOPIC_CMD);
-      mqtt.subscribe(TOPIC_CAMERA);  // ← listen for camera data
-      Serial.println("[MQTT] Subscribed to fumeguard/commands + fumeguard/camera");
-    } else {
-      Serial.printf(" failed (rc=%d) — retry in 2s\n", mqtt.state());
-      delay(2000);
-    }
-    tries++;
+  static bool attempted = false;
+  static unsigned long lastAttemptEnd = 0;
+
+  if (WiFi.status() != WL_CONNECTED || mqtt.connected()) return;
+  if (attempted && millis() - lastAttemptEnd < MQTT_RETRY_MS) return;
+
+  Serial.print("[MQTT] Connecting...");
+  if (mqtt.connect(MQTT_CLIENT)) {
+    Serial.println(" connected!");
+    mqtt.subscribe(TOPIC_CMD);
+    mqtt.subscribe(TOPIC_CAMERA);  // ← listen for camera data
+    Serial.println("[MQTT] Subscribed to fumeguard/commands + fumeguard/camera");
+  } else {
+    Serial.printf(" failed (rc=%d) — next try in %ds\n", mqtt.state(), MQTT_RETRY_MS / 1000);
   }
+  attempted = true;
+  lastAttemptEnd = millis();
 }
 
 void setup() {
@@ -326,6 +331,7 @@ void setup() {
   mqtt.setServer(mqtt_broker, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
   mqtt.setBufferSize(512);
+  mqtt.setSocketTimeout(2);  // seconds; default 15 would stall fan control
   
   if (WiFi.status() == WL_CONNECTED) {
     reconnectMQTT();
