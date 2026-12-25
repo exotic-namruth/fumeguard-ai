@@ -442,7 +442,7 @@ function runAIForecast() {
       takeSnapshot('AI FORECAST');
       aiProactiveTriggered = true;
     }
-    sendFanCmd('FAN_ON'); // Force fan on proactively
+    sendFanCmd('FAN_ON', { log: false }); // Repeats every reading to hold the override; logged once above
     box.style.borderColor = 'var(--orange)'; box.style.background = 'rgba(255,140,0,0.08)';
     text.textContent = '⚠️ PROACTIVE AI ALERT: Toxic levels imminent.'; text.style.color = 'var(--orange)';
     sub.textContent = `Current: ${current} | Predicted in 30s: ${Math.round(predicted)} (Danger: ${MQ135_DANGER})`;
@@ -620,10 +620,10 @@ function connectMQTT() {
   });
 }
 
-function sendFanCmd(cmd) {
+function sendFanCmd(cmd, { log = true } = {}) {
   if (client && client.connected) {
     client.publish('fumeguard/commands', cmd);
-    logEvent('Manual: ' + cmd, 'ev-fan');
+    if (log) logEvent('Manual: ' + cmd, 'ev-fan');
   } else {
     alert('Not connected to MQTT broker. Click Connect first.');
   }
