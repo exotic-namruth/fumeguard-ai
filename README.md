@@ -2,8 +2,6 @@
 
 <div align="center">
 
-![FumeGuard AI Banner](docs/images/banner.png)
-
 **PROBLEM 6 — ProtoForge AI 2026 | The Idea Lab Hardware Hackathon**  
 **Institution:** REVA University &nbsp;|&nbsp; **Team:** NIRVANA
 
@@ -87,7 +85,8 @@ fumeguard-ai/
 ├── dashboard.html             # Single-file dashboard (open in any browser)
 ├── mosquitto.conf             # Mosquitto broker config (MQTT + WebSocket)
 ├── docs/
-│   └── wiring/               # Circuit diagrams
+│   └── WIRING.md             # Pin-by-pin wiring reference
+├── LICENSE
 └── README.md
 ```
 
